@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cheat Detection Sandbox</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <div class="logo">CDS</div>
+        <div>
+          <h1>Cheat Detection Sandbox</h1>
+          <p class="tagline">Educational simulation of anti-cheat detection pipelines.</p>
+        </div>
+      </div>
+      <nav>
+        <a href="https://github.com/r4ftro/Cheat-Detection-Sandbox-" target="_blank" rel="noreferrer">Source</a>
+        <a href="https://github.com/r4ftro/Cheat-Detection-Sandbox-/blob/main/docs/DETECTION_TECHNIQUES.md" target="_blank" rel="noreferrer">Techniques</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Run a scenario</h2>
+          <p>Pick a built-in scenario and watch the detector pipeline analyze it.</p>
+        </div>
+        <div class="controls">
+          <label>
+            Scenario
+            <select id="scenario"></select>
+          </label>
+          <label>
+            Seed
+            <input type="number" id="seed" value="1337" />
+          </label>
+          <button id="run">Run</button>
+        </div>
+        <p id="scenario-summary" class="muted"></p>
+      </section>
+
+      <section class="panel" id="results-panel" hidden>
+        <div class="panel-header">
+          <h2>Players &amp; verdicts</h2>
+          <p>Per-player aggregate verdict, risk score, and detector breakdown.</p>
+        </div>
+        <div id="players"></div>
+      </section>
+
+      <section class="panel" id="techniques-panel">
+        <div class="panel-header">
+          <h2>Detection techniques</h2>
+          <p>What each detector looks for and why.</p>
+        </div>
+        <div id="detectors"></div>
+      </section>
+
+      <section class="panel" id="timeline-panel" hidden>
+        <div class="panel-header">
+          <h2>Event timeline</h2>
+          <p>Recent events for the selected player.</p>
+        </div>
+        <div class="timeline-controls">
+          <label>
+            Player
+            <select id="timeline-player"></select>
+          </label>
+          <label>
+            Filter
+            <select id="timeline-filter">
+              <option value="all">all</option>
+              <option value="snapshot">snapshot</option>
+              <option value="input">input</option>
+              <option value="shot">shot</option>
+              <option value="packet">packet</option>
+              <option value="integrity">integrity</option>
+            </select>
+          </label>
+        </div>
+        <div id="timeline"></div>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Cheat Detection Sandbox is an educational project. It does not contain working
+        cheat code and does not interact with any real game. Use it to study how
+        anti-cheat systems combine multiple weak signals into a confident verdict.
+      </p>
+    </footer>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
