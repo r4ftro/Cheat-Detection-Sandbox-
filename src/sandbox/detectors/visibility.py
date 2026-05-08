@@ -21,7 +21,11 @@ class VisibilityDetector(Detector):
     description: str = "Detects aim correlation with occluded enemies and shots through walls."
     rules: WorldRules | None = None
     wall_shot_threshold: int = 1  # one wall-bang hit is interesting; multiple is damning
-    tracking_correlation_threshold: float = 0.55
+    # mouse_dx is dominated by the player's pan direction. With a steady-pan
+    # baseline the agreement ratio against hidden-enemy direction is roughly
+    # 50/50; we only raise a tracking signal when it sits well above chance
+    # so that the all-in-one demo doesn't flag clean players.
+    tracking_correlation_threshold: float = 0.7
 
     def educational_summary(self) -> str:
         return (
