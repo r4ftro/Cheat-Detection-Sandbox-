@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import random
+import zlib
 from dataclasses import dataclass, field
 
 from sandbox.cheats.base import CheatContext
@@ -29,6 +30,12 @@ from sandbox.core.events import (
 )
 from sandbox.core.player import PlayerProfile
 from sandbox.core.world import Vector3, WorldRules, line_of_sight
+
+
+def _stable_hash(value: str) -> int:
+    """Deterministic hash that doesn't depend on PYTHONHASHSEED."""
+    return zlib.crc32(value.encode("utf-8"))
+
 
 CLEAN_CODE_CHECKSUM = "1f04c1f0c1f04c1f04c1f04c1f04c1f0"
 CLEAN_MODULES: tuple[str, ...] = (
@@ -99,16 +106,14 @@ class SimulationEngine:
         # Targets walk a wide circle so the shooter has motion to track.
         if state.profile.player_id.startswith("target"):
             speed = self.rules.max_run_speed * 0.6
-            theta = t * 0.6 + (
-                hash(state.profile.player_id) % 1000 * 0.001 * 2 * math.pi
-            )
+            theta = t * 0.6 + (_stable_hash(state.profile.player_id) % 1000 * 0.001 * 2 * math.pi)
             vx = speed * math.cos(theta)
             vz = speed * math.sin(theta)
             return Vector3(vx, 0.0, vz)
         # The shooter strafes back and forth at just under the run cap so a
         # speed multiplier pushes them visibly past the kinematic budget.
         peak = self.rules.max_run_speed * 0.95
-        phase = t * 1.2 + (hash(state.profile.player_id) % 1000) * 0.001 * 2 * math.pi
+        phase = t * 1.2 + (_stable_hash(state.profile.player_id) % 1000) * 0.001 * 2 * math.pi
         vx = peak * math.sin(phase)
         vz = peak * 0.35 * math.cos(phase * 1.7)
         return Vector3(vx, 0.0, vz)
@@ -129,16 +134,38 @@ class SimulationEngine:
         )
         if state.profile.player_id.startswith("target"):
             return sample
-        # Shooters pan their view at a steady pace (not perfect target tracking).
-        # The deterministic pan + small jitter is what makes aimbot snaps show up
-        # as large mouse deltas and triggerbot auto-fires show up as zero-latency
-        # reactions: clean players are simply not on a target most of the time.
-        pan_rate = 1.5  # rad / sec
-        pan_dir = 1.0 if (hash(state.profile.player_id) & 1) else -1.0
-        sample.mouse_dx = pan_dir * pan_rate * self.rules.tick_dt + (rng.random() - 0.5) * 0.04
-        sample.mouse_dy = (rng.random() - 0.5) * 0.012
+        # Shooters rough-track the nearest target with significant tracking lag
+        # plus jitter. This is what a legitimate human player looks like: the
+        # camera orbits the target rather than locking on, so by the time the
+        # player pulls the trigger the view-on-target streak is already several
+        # ticks long. Cheats stand out against this baseline:
+        #   * triggerbots fire on the very first tick the streak begins (instant
+        #     reactions), collapsing the reaction-time distribution onto ~0 ms.
+        #   * aimbots inject huge mouse deltas on the fire tick (snap), well
+        #     above the kinematic budget the human pan ever produces.
+        #   * macros override the trigger schedule with a periodic pulse, which
+        #     stands out against the noisy random fire interval.
+        # Shooters pan their view at a steady, deterministic rate. The pan
+        # sweeps the camera across the arena -- targets cross the crosshair
+        # briefly each time the view passes them. This pattern is what makes
+        # cheats stand out against the baseline:
+        #   * triggerbots fire on the leading edge of every crossing (streak=1
+        #     in the reaction-time analysis), collapsing the reaction-time
+        #     distribution onto ~0 ms.
+        #   * aimbots inject huge mouse deltas on the fire tick that dwarf
+        #     the steady pan rate.
+        #   * macros override the trigger schedule with a periodic pulse,
+        #     producing inter-click intervals with near-zero variance.
+        # Pan rate ~1.0 rad/s = ~0.9 deg/tick at 64 hz; the triggerbot's
+        # 1.5 deg tolerance lasts ~3 ticks per pass. Pitch is held near
+        # the horizon (with tiny jitter and a restoring force) so the view
+        # actually grazes targets at y = 0 instead of drifting up or down.
+        pan_rate = 1.0  # rad / sec
+        pan_dir = 1.0 if (_stable_hash(state.profile.player_id) & 1) else -1.0
+        sample.mouse_dx = pan_dir * pan_rate * self.rules.tick_dt + (rng.random() - 0.5) * 0.01
+        sample.mouse_dy = (rng.random() - 0.5) * 0.004 - state.pitch * 0.05
         # Random trigger pulls. Skilled players trigger a bit more often.
-        if rng.random() < 0.045 + 0.03 * state.profile.skill:
+        if rng.random() < 0.05 + 0.03 * state.profile.skill:
             sample.fire = True
         return sample
 
@@ -147,8 +174,7 @@ class SimulationEngine:
         states = self._initial_state()
         events: list[GameEvent] = []
         cheat_rngs: dict[str, random.Random] = {
-            pid: random.Random(self.seed ^ (hash(pid) & 0xFFFFFFFF))
-            for pid in states
+            pid: random.Random(self.seed ^ (_stable_hash(pid) & 0xFFFFFFFF)) for pid in states
         }
 
         for tick in range(self.ticks):
@@ -167,9 +193,7 @@ class SimulationEngine:
                     pitch=st.pitch,
                     on_ground=st.on_ground,
                 )
-                events.append(
-                    GameEvent(EventType.SNAPSHOT, tick, t, pid, snapshots[pid])
-                )
+                events.append(GameEvent(EventType.SNAPSHOT, tick, t, pid, snapshots[pid]))
 
             # 2) Compute inputs (with cheat overrides).
             for pid, st in states.items():
@@ -177,8 +201,12 @@ class SimulationEngine:
                 targets = [s for s in others if s.player_id.startswith("target")]
                 sample = self._baseline_input(st, snapshots[pid], targets, rng)
                 ctx = CheatContext(
-                    tick=tick, t=t, rules=self.rules, rng=cheat_rngs[pid],
-                    self_snapshot=snapshots[pid], others=others,
+                    tick=tick,
+                    t=t,
+                    rules=self.rules,
+                    rng=cheat_rngs[pid],
+                    self_snapshot=snapshots[pid],
+                    others=others,
                 )
                 for cheat in st.profile.cheats:
                     sample = cheat.modify_input(ctx, sample)
@@ -230,9 +258,7 @@ class SimulationEngine:
                         t=t,
                         player_id=pid,
                         code_checksum=str(leaks.get("fake_checksum", CLEAN_CODE_CHECKSUM)),
-                        loaded_modules=tuple(
-                            leaks.get("extra_modules", CLEAN_MODULES)
-                        ),
+                        loaded_modules=tuple(leaks.get("extra_modules", CLEAN_MODULES)),
                         debugger_present=bool(leaks.get("debugger", False)),
                     )
                     events.append(GameEvent(EventType.INTEGRITY, tick, t, pid, report))
@@ -275,9 +301,7 @@ class SimulationEngine:
             if dot > best_dot:
                 best_dot = dot
                 best_target_id = pid
-                best_visible = line_of_sight(
-                    shooter_eye, snap.position, self.rules.occluders
-                )
+                best_visible = line_of_sight(shooter_eye, snap.position, self.rules.occluders)
 
         # Miss probability scales with skill and angular offset.
         skill = shooter.profile.skill

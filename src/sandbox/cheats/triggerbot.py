@@ -20,8 +20,8 @@ class TriggerbotCheat(CheatProfile):
     name: str = "triggerbot"
     description: str = "Auto-fires the instant the crosshair touches a visible enemy."
     angular_tolerance_deg: float = 1.5
-    cooldown_ticks: int = 4
-    _last_fire_tick: int = -10_000
+    rearm_tolerance_deg: float = 4.0
+    _armed: bool = True
 
     def educational_summary(self) -> str:
         return (
@@ -31,14 +31,9 @@ class TriggerbotCheat(CheatProfile):
             "(~150 ms) — many shots will fire within a single tick of target acquisition."
         )
 
-    def modify_input(self, ctx: CheatContext, sample: InputSample) -> InputSample:
-        # The triggerbot owns the trigger entirely. The cheat user does *not*
-        # pull the trigger manually -- this is what makes the reaction-time
-        # distribution collapse onto a tight spike and is the dead giveaway.
-        sample.fire = False
-        if ctx.tick - self._last_fire_tick < self.cooldown_ticks:
-            return sample
+    def _closest_visible_angle_deg(self, ctx: CheatContext) -> float:
         view = ctx.self_snapshot.view_dir()
+        best = 180.0
         for other in ctx.others:
             if other.player_id == ctx.self_snapshot.player_id:
                 continue
@@ -48,10 +43,25 @@ class TriggerbotCheat(CheatProfile):
                 continue
             dot = max(-1.0, min(1.0, view.dot(to) / d))
             angle = math.degrees(math.acos(dot))
-            if angle <= self.angular_tolerance_deg and line_of_sight(
+            if angle < best and line_of_sight(
                 ctx.self_snapshot.position, other.position, ctx.rules.occluders
             ):
-                sample.fire = True
-                self._last_fire_tick = ctx.tick
-                break
+                best = angle
+        return best
+
+    def modify_input(self, ctx: CheatContext, sample: InputSample) -> InputSample:
+        # The triggerbot owns the trigger entirely. The cheat user does *not*
+        # pull the trigger manually -- this is what makes the reaction-time
+        # distribution collapse onto a tight spike and is the dead giveaway.
+        # The cheat is *edge-triggered*: it fires once on the leading edge of
+        # the "view-on-target" interval, then disarms until the view leaves a
+        # wider rearm window. That mirrors how real triggerbots are built and
+        # is what keeps the streak length at 1 for every fire.
+        sample.fire = False
+        angle = self._closest_visible_angle_deg(ctx)
+        if self._armed and angle <= self.angular_tolerance_deg:
+            sample.fire = True
+            self._armed = False
+        elif not self._armed and angle >= self.rearm_tolerance_deg:
+            self._armed = True
         return sample
